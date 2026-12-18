@@ -1,0 +1,23 @@
+{
+  "name": "honghong-kitchen-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "鸿鸿小私厨自托管版后端（Node.js 22+ 内置 SQLite + Express，零外部数据库依赖）",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test tests/api.test.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "helmet": "^8.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "multer": "^1.4.5-lts.1"
+  }
+}

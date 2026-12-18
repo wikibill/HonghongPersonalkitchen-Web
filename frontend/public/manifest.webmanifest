@@ -1,0 +1,17 @@
+{
+  "name": "鸿鸿小私厨",
+  "short_name": "鸿厨",
+  "description": "新中式极简美学家庭私房菜点菜与菜谱本",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F7F4EE",
+  "theme_color": "#F7F4EE",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

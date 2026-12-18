@@ -1,0 +1,20 @@
+# Nginx 反向代理配置示例（搭配 certbot --nginx 开启 HTTPS）
+# 放到 /etc/nginx/sites-available/honghong-kitchen 并软链到 sites-enabled
+
+server {
+    listen 80;
+    server_name kitchen.example.com;
+
+    # 关键配置：允许导入含照片的微信小程序整本备份 JSON（最大 64MB）
+    client_max_body_size 64m;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 120s;
+    }
+}

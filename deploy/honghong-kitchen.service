@@ -1,0 +1,21 @@
+[Unit]
+Description=Honghong Personal Kitchen (Self-Hosted Web App)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__WORKDIR__
+Environment=NODE_ENV=production
+EnvironmentFile=__WORKDIR__/.env
+ExecStart=__NODE_BIN__ __WORKDIR__/backend/src/server.js
+Restart=always
+RestartSec=3
+
+# 基础安全加固
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

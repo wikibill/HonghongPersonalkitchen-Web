@@ -1,0 +1,24 @@
+{
+  "name": "honghong-kitchen-frontend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "鸿鸿小私厨自托管 Web/PWA 前端（React 19 + TypeScript + Vite，新中式极简美学）",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview --host"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-router-dom": "^7.1.5"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0"
+  }
+}

@@ -1,0 +1,19 @@
+services:
+  honghong-kitchen:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: honghong-kitchen
+    restart: unless-stopped
+    ports:
+      # 如配合宿主机 Nginx / Caddy 反向代理，建议改为 "127.0.0.1:3000:3000" 避免直接暴露端口
+      - "${PORT:-3000}:3000"
+    env_file:
+      - .env
+    environment:
+      - PORT=3000
+      - DATA_DIR=/app/data
+      - FRONTEND_DIST_DIR=/app/frontend/dist
+    volumes:
+      # SQLite 数据库与上传照片均持久化在此目录，定期打包 ./data 即可完整备份
+      - ./data:/app/data

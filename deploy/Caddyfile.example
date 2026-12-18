@@ -1,0 +1,9 @@
+# Caddy 自动 HTTPS 配置示例（推荐，零证书续期心智负担）
+# 将 kitchen.example.com 替换为你自己的域名并写入 /etc/caddy/Caddyfile
+
+kitchen.example.com {
+    encode gzip zstd
+
+    # 反向代理到本地运行的鸿鸿小私厨服务
+    reverse_proxy 127.0.0.1:3000
+}

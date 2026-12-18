@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180">
+  <rect width="180" height="180" rx="36" fill="#F7F4EE" />
+  <rect x="28" y="28" width="124" height="124" rx="10" fill="none" stroke="#A8382B" stroke-width="5" />
+  <rect x="38" y="38" width="104" height="104" rx="5" fill="none" stroke="#A8382B" stroke-width="2" opacity="0.7" />
+  <text x="90" y="114" text-anchor="middle" font-family="'Songti SC', 'Noto Serif SC', serif" font-size="74" font-weight="700" fill="#A8382B">厨</text>
+</svg>
