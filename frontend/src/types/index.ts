@@ -87,6 +87,7 @@ export interface ExtraShoppingItem {
 
 export interface PlanState {
   items: Record<string, number>;
+  orders: ActiveOrder[];
   order: ActiveOrder | null;
   checked: Record<string, unknown>;
   extras: Record<string, ExtraShoppingItem>;

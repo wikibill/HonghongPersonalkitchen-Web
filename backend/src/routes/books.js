@@ -202,10 +202,16 @@ router.get("/:bookId/snapshot", requireBookMember, (req, res, next) => {
     const plans = db.prepare("SELECT kind, data_json, updated_at FROM plans WHERE book_id = ?").all(bookId);
     const planMap = new Map(plans.map((p) => [p.kind, parseJson(p.data_json, {})]));
 
-    const currentPlan = Object.assign(
-      { items: {}, order: null, checked: {}, extras: {}, shoppingOverrides: {}, lastMealNo: 0 },
+    const rawCurrent = Object.assign(
+      { items: {}, orders: [], order: null, checked: {}, extras: {}, shoppingOverrides: {}, lastMealNo: 0 },
       planMap.get("current") || {}
     );
+    if (!Array.isArray(rawCurrent.orders)) {
+      rawCurrent.orders = rawCurrent.order ? [rawCurrent.order] : [];
+      if (rawCurrent.order) rawCurrent.items = {};
+    }
+    rawCurrent.order = rawCurrent.orders.length ? rawCurrent.orders[rawCurrent.orders.length - 1] : null;
+    const currentPlan = rawCurrent;
     const pantry = (planMap.get("pantry") || { items: {} }).items || {};
     const wishes = (planMap.get("wishes") || { items: [] }).items || [];
 

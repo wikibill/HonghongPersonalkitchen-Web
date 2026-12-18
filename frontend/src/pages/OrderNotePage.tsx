@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useApp } from "../context/AppContext";
 import { formatDotDate, toChineseCount, todayIso } from "../utils/format";
 import { renderOrderNotePng } from "../utils/noteCanvas";
 
 export function OrderNotePage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { snapshot, showToast } = useApp();
   const [stamped, setStamped] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -15,8 +16,10 @@ export function OrderNotePage() {
     return () => window.clearTimeout(t);
   }, []);
 
-  const order = snapshot?.plan.order;
-  const basket = order?.items || snapshot?.plan.items || {};
+  const orderId = searchParams.get("orderId") || "";
+  const orders = snapshot?.plan.orders || (snapshot?.plan.order ? [snapshot.plan.order] : []);
+  const order = (orderId && orders.find((o) => o.id === orderId)) || orders[orders.length - 1] || null;
+  const basket = order?.items || {};
 
   const items = useMemo(() => {
     const map = new Map((snapshot?.dishes || []).map((d) => [d.id, d]));
@@ -214,22 +217,20 @@ export function OrderNotePage() {
         </div>
       </div>
 
-      {/* 底部极简双按钮（位于笺纸之外） */}
-      <div style={{ display: "flex", gap: 12, width: "100%", maxWidth: 356, marginTop: 22 }}>
-        <button className="btn-outline" style={{ flex: 1 }} onClick={() => navigate("/")}>
-          再加一道
-        </button>
-        <button className="btn-ink" style={{ flex: 1.2 }} disabled={saving} onClick={handleSavePng}>
+      {/* 底部极简操作区：返回菜单 + 买菜 + 保存点菜笺（取消「再加一道」） */}
+      <div style={{ display: "flex", flexDirection: "column", gap: 10, width: "100%", maxWidth: 356, marginTop: 22 }}>
+        <div style={{ display: "flex", gap: 10 }}>
+          <button className="btn-outline" style={{ flex: 1 }} onClick={() => navigate("/")}>
+            返回菜单
+          </button>
+          <button className="btn-primary" style={{ flex: 1 }} onClick={() => navigate("/shopping")}>
+            买菜
+          </button>
+        </div>
+        <button className="btn-ink" style={{ width: "100%" }} disabled={saving} onClick={handleSavePng}>
           {saving ? "绘笺中…" : "保存点菜笺"}
         </button>
       </div>
-
-      <button
-        style={{ marginTop: 14, fontSize: 12, color: "var(--ink-2)", letterSpacing: 1 }}
-        onClick={() => navigate("/today")}
-      >
-        前往买菜清单与做菜模式 ›
-      </button>
     </div>
   );
 }

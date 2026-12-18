@@ -80,7 +80,7 @@ describe("鸿鸿小私厨自托管后端端到端测试", () => {
     assert.equal(books.json.data.books[0].name, "大厨");
   });
 
-  it("支持示例菜导入、菜篮点单、生成点菜笺与开饭记一顿", async () => {
+  it("支持多份独立点笺（下单后清空草稿车可点第二份、单独取消点单与开饭记一顿）", async () => {
     const seeded = await req(`/api/books/${bookId}/dishes/samples`, { method: "POST" });
     assert.equal(seeded.status, 201);
     assert.equal(seeded.json.data.added, 5);
@@ -88,27 +88,54 @@ describe("鸿鸿小私厨自托管后端端到端测试", () => {
     const snap = await req(`/api/books/${bookId}/snapshot`);
     assert.equal(snap.json.data.dishes.length, 5);
     dishId = snap.json.data.dishes[0].id;
+    const dishId2 = snap.json.data.dishes[1].id;
 
-    const basket = await req(`/api/books/${bookId}/plan/basket`, {
+    // 第 1 份点笺
+    const basket1 = await req(`/api/books/${bookId}/plan/basket`, {
       method: "PUT",
       body: { items: { [dishId]: 1 } },
     });
-    assert.equal(basket.json.data.plan.items[dishId], 1);
+    assert.equal(basket1.json.data.plan.items[dishId], 1);
 
-    const order = await req(`/api/books/${bookId}/plan/order`, {
+    const order1 = await req(`/api/books/${bookId}/plan/order`, {
       method: "POST",
-      body: { date: "2026-12-18", meal: "晚膳", flavors: ["微辣"], note: "免葱", orderedBy: "鸿鸿", cook: "大厨" },
+      body: { date: "2026-12-18", meal: "午膳", flavors: ["微辣"], note: "免葱", orderedBy: "鸿鸿", cook: "大厨" },
     });
-    assert.equal(order.status, 201);
-    assert.equal(order.json.data.order.no, 1);
+    assert.equal(order1.status, 201);
+    assert.equal(order1.json.data.order.no, 1);
+    assert.deepEqual(order1.json.data.plan.items, {}); // 下单后菜单草稿车立即清空
+    assert.equal(order1.json.data.plan.orders.length, 1);
 
+    // 按初始流程继续点第 2 份点笺（之前点过的菜可以再点）
+    await req(`/api/books/${bookId}/plan/basket`, {
+      method: "PUT",
+      body: { items: { [dishId]: 1, [dishId2]: 1 } },
+    });
+    const order2 = await req(`/api/books/${bookId}/plan/order`, {
+      method: "POST",
+      body: { date: "2026-12-18", meal: "晚膳", flavors: [], note: "", orderedBy: "鸿鸿", cook: "大厨" },
+    });
+    assert.equal(order2.status, 201);
+    assert.equal(order2.json.data.order.no, 2);
+    assert.equal(order2.json.data.plan.orders.length, 2);
+    assert.deepEqual(order2.json.data.plan.items, {});
+
+    // 取消第 2 份点单，第 1 份稳稳保留
+    const cancelled = await req(`/api/books/${bookId}/plan/order/${order2.json.data.order.id}`, {
+      method: "DELETE",
+    });
+    assert.equal(cancelled.status, 200);
+    assert.equal(cancelled.json.data.plan.orders.length, 1);
+    assert.equal(cancelled.json.data.plan.orders[0].id, order1.json.data.order.id);
+
+    // 对第 1 份开饭记一顿
     const served = await req(`/api/books/${bookId}/plan/serve`, {
       method: "POST",
-      body: { rating: 5, note: "非常下饭" },
+      body: { orderId: order1.json.data.order.id, rating: 5, note: "非常下饭" },
     });
     assert.equal(served.status, 201);
     assert.equal(served.json.data.meal.items.length, 1);
-    assert.deepEqual(served.json.data.plan.items, {});
+    assert.equal(served.json.data.plan.orders.length, 0);
 
     const afterSnap = await req(`/api/books/${bookId}/snapshot`);
     assert.equal(afterSnap.json.data.meals.length, 1);

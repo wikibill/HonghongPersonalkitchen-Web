@@ -103,27 +103,42 @@ export function LogsPage() {
                 type="button"
                 onClick={() => setSelectedDay(chosen ? "" : cell.iso)}
                 style={{
-                  height: 36,
-                  borderRadius: 8,
-                  background: chosen ? "var(--ink)" : "transparent",
-                  color: chosen ? "var(--surface)" : "var(--ink)",
+                  height: 38,
                   display: "flex",
-                  flexDirection: "column",
                   alignItems: "center",
                   justifyContent: "center",
-                  gap: 2,
-                  fontSize: 13,
                 }}
               >
-                <span>{cell.day}</span>
                 <span
                   style={{
-                    width: 4,
-                    height: 4,
+                    width: 30,
+                    height: 30,
                     borderRadius: "50%",
-                    background: marked ? (chosen ? "var(--surface)" : "var(--cinnabar)") : "transparent",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    fontSize: 13,
+                    fontWeight: marked || chosen ? 600 : 400,
+                    border: chosen
+                      ? "1.5px solid var(--cinnabar)"
+                      : marked
+                      ? "1px solid #5E4C40"
+                      : "1px solid transparent",
+                    background: marked
+                      ? "linear-gradient(135deg, #3F3229 0%, #241D18 100%)"
+                      : chosen
+                      ? "var(--ink)"
+                      : "transparent",
+                    color: marked || chosen ? "#F7F2E8" : "var(--ink)",
+                    boxShadow: chosen
+                      ? "0 0 0 3px rgba(168, 56, 43, 0.22)"
+                      : marked
+                      ? "0 3px 8px rgba(36, 29, 24, 0.22)"
+                      : "none",
                   }}
-                />
+                >
+                  {cell.day}
+                </span>
               </button>
             );
           })}

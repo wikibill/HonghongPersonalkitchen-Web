@@ -7,24 +7,39 @@ router.use(requireAuth, requireBookMember);
 
 const MEAL_SLOTS = ["早饭", "午饭", "晚饭", "夜宵", "早膳", "午膳", "晚膳"];
 
+function normalizePlan(raw) {
+  const p = Object.assign(
+    { items: {}, orders: [], order: null, checked: {}, extras: {}, shoppingOverrides: {}, lastMealNo: 0 },
+    raw || {}
+  );
+  if (Array.isArray(p.orders)) {
+    p.orders = p.orders.filter((o) => o && o.id);
+  } else if (p.order && p.order.id) {
+    p.orders = [p.order];
+    p.items = {};
+  } else {
+    p.orders = [];
+  }
+  p.order = p.orders.length ? p.orders[p.orders.length - 1] : null;
+  return p;
+}
+
 function loadCurrentPlan(db, bookId) {
   const row = db
     .prepare("SELECT data_json FROM plans WHERE book_id = ? AND kind = 'current'")
     .get(bookId);
-  return Object.assign(
-    { items: {}, order: null, checked: {}, extras: {}, shoppingOverrides: {}, lastMealNo: 0 },
-    parseJson(row?.data_json, {})
-  );
+  return normalizePlan(parseJson(row?.data_json, {}));
 }
 
 function saveCurrentPlan(db, bookId, plan) {
+  const normalized = normalizePlan(plan);
   const now = Date.now();
   db.prepare(
     `INSERT INTO plans (book_id, kind, data_json, updated_at)
      VALUES (?, 'current', ?, ?)
      ON CONFLICT(book_id, kind) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at`
-  ).run(bookId, JSON.stringify(plan), now);
-  return plan;
+  ).run(bookId, JSON.stringify(normalized), now);
+  return normalized;
 }
 
 function sanitizeItems(raw) {
@@ -58,20 +73,13 @@ function parseOrderFields(body, fallbackNickname) {
   return { date, meal, flavors, note, orderedBy, cook };
 }
 
+// 仅更新菜单页当前的待下单草稿车，不影响已锁定的历史点笺
 router.put("/basket", (req, res, next) => {
   try {
     const items = sanitizeItems(req.body?.items);
     const plan = withTransaction((db) => {
       const current = loadCurrentPlan(db, req.book.id);
       current.items = items;
-      if (!Object.keys(items).length) {
-        current.order = null;
-        current.checked = {};
-        current.extras = {};
-        current.shoppingOverrides = {};
-      } else if (current.order) {
-        current.order = Object.assign({}, current.order, { items });
-      }
       return saveCurrentPlan(db, req.book.id, current);
     });
     ok(res, { plan });
@@ -80,6 +88,7 @@ router.put("/basket", (req, res, next) => {
   }
 });
 
+// 确认下单：把当前草稿车封装为一份新的独立点笺追加到 orders，同时彻底清空草稿车 items，方便立刻再点第二份
 router.post("/order", (req, res, next) => {
   try {
     const result = withTransaction((db) => {
@@ -88,11 +97,11 @@ router.post("/order", (req, res, next) => {
       if (!Object.keys(items).length) {
         throw new AppError(400, "EMPTY_BASKET", "尚未点菜，请先挑选菜品");
       }
-      current.items = items;
       const maxNoRow = db
         .prepare("SELECT COALESCE(MAX(no), 0) AS max_no FROM meals WHERE book_id = ?")
         .get(req.book.id);
-      const nextNo = Math.max(Number(maxNoRow?.max_no || 0), Number(current.lastMealNo || 0)) + 1;
+      const maxOrderNo = current.orders.reduce((m, o) => Math.max(m, Number(o.no) || 0), 0);
+      const nextNo = Math.max(Number(maxNoRow?.max_no || 0), Number(current.lastMealNo || 0), maxOrderNo) + 1;
       const orderFields = parseOrderFields(req.body, req.user.nickname);
       const order = Object.assign({}, orderFields, {
         id: newId("ord"),
@@ -101,9 +110,11 @@ router.post("/order", (req, res, next) => {
         items,
         orderedAt: Date.now(),
       });
+      current.orders = current.orders.concat(order);
       current.order = order;
-      saveCurrentPlan(db, req.book.id, current);
-      return { plan: current, order };
+      current.items = {};
+      const saved = saveCurrentPlan(db, req.book.id, current);
+      return { plan: saved, order };
     });
     ok(res, result, 201);
   } catch (err) {
@@ -111,36 +122,59 @@ router.post("/order", (req, res, next) => {
   }
 });
 
-router.patch("/order", (req, res, next) => {
+function handleUpdateOrder(req, res, next) {
   try {
+    const targetId = req.params.orderId || req.body?.orderId || "";
     const result = withTransaction((db) => {
       const current = loadCurrentPlan(db, req.book.id);
-      if (!current.order) throw new AppError(404, "NO_ORDER", "当前没有进行中的点菜笺");
-      const orderFields = parseOrderFields(req.body, current.order.orderedBy);
-      current.order = Object.assign({}, current.order, orderFields, {
-        revision: (current.order.revision || 1) + 1,
+      const idx = targetId
+        ? current.orders.findIndex((o) => o.id === targetId)
+        : current.orders.length - 1;
+      if (idx < 0) throw new AppError(404, "NO_ORDER", "未找到对应点菜笺");
+      const existing = current.orders[idx];
+      const orderFields = parseOrderFields(req.body, existing.orderedBy);
+      const updated = Object.assign({}, existing, orderFields, {
+        revision: (existing.revision || 1) + 1,
       });
-      saveCurrentPlan(db, req.book.id, current);
-      return { plan: current, order: current.order };
+      current.orders[idx] = updated;
+      const saved = saveCurrentPlan(db, req.book.id, current);
+      return { plan: saved, order: updated };
     });
     ok(res, result);
   } catch (err) {
     next(err);
   }
-});
+}
 
-router.delete("/order", (req, res, next) => {
+router.patch("/order", handleUpdateOrder);
+router.patch("/order/:orderId", handleUpdateOrder);
+
+function handleCancelOrder(req, res, next) {
   try {
+    const targetId = req.params.orderId || req.query?.orderId || "";
     const plan = withTransaction((db) => {
       const current = loadCurrentPlan(db, req.book.id);
-      current.order = null;
+      const idx = targetId
+        ? current.orders.findIndex((o) => o.id === targetId)
+        : current.orders.length - 1;
+      if (idx < 0) throw new AppError(404, "NO_ORDER", "未找到要取消的点菜笺");
+      current.orders = current.orders.filter((_, i) => i !== idx);
+      // 全部点笺取消后，一并清掉采购勾选与临时项，让买菜角标立即归零
+      if (!current.orders.length && !Object.keys(current.items || {}).length) {
+        current.checked = {};
+        current.extras = {};
+        current.shoppingOverrides = {};
+      }
       return saveCurrentPlan(db, req.book.id, current);
     });
     ok(res, { plan });
   } catch (err) {
     next(err);
   }
-});
+}
+
+router.delete("/order", handleCancelOrder);
+router.delete("/order/:orderId", handleCancelOrder);
 
 router.patch("/shopping", (req, res, next) => {
   try {
@@ -164,20 +198,25 @@ router.patch("/shopping", (req, res, next) => {
 });
 
 /**
- * 开饭记一顿：将当前点菜笺 / 菜篮原子写入 meals 与 cook_logs，更新每道菜做过次数，并清空菜篮
+ * 开饭记一顿：按指定 orderId（默认最新一份）归档进 meals 与 cook_logs，并仅移除该份点笺
  */
 router.post("/serve", (req, res, next) => {
   try {
     const rating = Math.max(0, Math.min(5, Number(req.body?.rating) || 0));
     const note = String(req.body?.note || "").trim().slice(0, 300);
     const photo = String(req.body?.photo || "").trim();
+    const targetOrderId = String(req.body?.orderId || "").trim();
 
     const result = withTransaction((db) => {
       const current = loadCurrentPlan(db, req.book.id);
-      const itemsMap = sanitizeItems(current.items);
+      const idx = targetOrderId
+        ? current.orders.findIndex((o) => o.id === targetOrderId)
+        : current.orders.length - 1;
+      const order = idx >= 0 ? current.orders[idx] : null;
+      const itemsMap = sanitizeItems(order ? order.items : current.items);
       const dishIds = Object.keys(itemsMap);
       if (!dishIds.length) {
-        throw new AppError(400, "EMPTY_BASKET", "当前没有已选菜品");
+        throw new AppError(400, "EMPTY_BASKET", "当前没有可开饭的菜品");
       }
 
       const dishRows = db
@@ -185,11 +224,11 @@ router.post("/serve", (req, res, next) => {
         .all(req.book.id);
       const dishNameById = new Map(dishRows.map((d) => [d.id, d.name]));
 
-      const order = current.order || parseOrderFields(req.body, req.user.nickname);
+      const meta = order || parseOrderFields(req.body, req.user.nickname);
       const maxNoRow = db
         .prepare("SELECT COALESCE(MAX(no), 0) AS max_no FROM meals WHERE book_id = ?")
         .get(req.book.id);
-      const mealNo = order.no || Math.max(Number(maxNoRow?.max_no || 0), Number(current.lastMealNo || 0)) + 1;
+      const mealNo = meta.no || Math.max(Number(maxNoRow?.max_no || 0), Number(current.lastMealNo || 0)) + 1;
       const now = Date.now();
       const mealId = newId("meal");
 
@@ -207,12 +246,12 @@ router.post("/serve", (req, res, next) => {
         mealId,
         req.book.id,
         mealNo,
-        order.date || todayIso(),
-        order.meal || "晚膳",
-        JSON.stringify(order.flavors || []),
-        note || order.note || "",
-        order.orderedBy || req.user.nickname,
-        order.cook || req.user.nickname,
+        meta.date || todayIso(),
+        meta.meal || "晚膳",
+        JSON.stringify(meta.flavors || []),
+        note || meta.note || "",
+        meta.orderedBy || req.user.nickname,
+        meta.cook || req.user.nickname,
         photo,
         JSON.stringify(mealItems),
         now
@@ -234,37 +273,40 @@ router.post("/serve", (req, res, next) => {
           it.dishId,
           it.name,
           mealId,
-          order.date || todayIso(),
+          meta.date || todayIso(),
           rating,
           note,
           photo,
-          order.cook || req.user.nickname,
+          meta.cook || req.user.nickname,
           now
         );
         incCooked.run(now, it.dishId, req.book.id);
       }
 
-      const cleared = {
-        items: {},
-        order: null,
-        checked: {},
-        extras: {},
-        shoppingOverrides: {},
-        lastMealNo: mealNo,
-      };
-      saveCurrentPlan(db, req.book.id, cleared);
+      if (idx >= 0) {
+        current.orders = current.orders.filter((_, i) => i !== idx);
+      } else {
+        current.items = {};
+      }
+      current.lastMealNo = Math.max(Number(current.lastMealNo || 0), mealNo);
+      if (!current.orders.length && !Object.keys(current.items || {}).length) {
+        current.checked = {};
+        current.extras = {};
+        current.shoppingOverrides = {};
+      }
+      const saved = saveCurrentPlan(db, req.book.id, current);
 
       return {
-        plan: cleared,
+        plan: saved,
         meal: {
           id: mealId,
           no: mealNo,
-          date: order.date || todayIso(),
-          meal: order.meal || "晚膳",
-          flavors: order.flavors || [],
-          note: note || order.note || "",
-          orderedBy: order.orderedBy || req.user.nickname,
-          cook: order.cook || req.user.nickname,
+          date: meta.date || todayIso(),
+          meal: meta.meal || "晚膳",
+          flavors: meta.flavors || [],
+          note: note || meta.note || "",
+          orderedBy: meta.orderedBy || req.user.nickname,
+          cook: meta.cook || req.user.nickname,
           photo,
           items: mealItems,
           createdAt: now,

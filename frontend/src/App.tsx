@@ -13,11 +13,12 @@ import { MenuPage } from "./pages/MenuPage";
 import { MinePage } from "./pages/MinePage";
 import { OrderNotePage } from "./pages/OrderNotePage";
 import { PantryPage } from "./pages/PantryPage";
+import { ShoppingPage } from "./pages/ShoppingPage";
 import { StatsPage } from "./pages/StatsPage";
 import { TodayPage } from "./pages/TodayPage";
 import { WishesPage } from "./pages/WishesPage";
 
-const TAB_PATHS = new Set(["/", "/today", "/logs", "/mine"]);
+const TAB_PATHS = new Set(["/", "/today", "/shopping", "/logs", "/mine"]);
 
 function AppRoutes() {
   const { user, authLoading } = useApp();
@@ -53,6 +54,7 @@ function AppRoutes() {
         <Route path="/checkout" element={<CheckoutPage />} />
         <Route path="/order-note" element={<OrderNotePage />} />
         <Route path="/today" element={<TodayPage />} />
+        <Route path="/shopping" element={<ShoppingPage />} />
         <Route path="/cook" element={<CookPage />} />
         <Route path="/logs" element={<LogsPage />} />
         <Route path="/stats" element={<StatsPage />} />

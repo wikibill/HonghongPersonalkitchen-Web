@@ -2,100 +2,58 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { apiFetch } from "../api/client";
 import { useApp } from "../context/AppContext";
+import type { ActiveOrder } from "../types";
 import { formatDotDate } from "../utils/format";
-import { buildShoppingList } from "../utils/shopping";
 
 export function TodayPage() {
   const navigate = useNavigate();
   const { snapshot, activeBookId, refreshSnapshot, showToast } = useApp();
-  const [extraName, setExtraName] = useState("");
-  const [serveOpen, setServeOpen] = useState(false);
+  const [serveOrderId, setServeOrderId] = useState<string | null>(null);
   const [rating, setRating] = useState(5);
   const [serveNote, setServeNote] = useState("");
   const [busy, setBusy] = useState(false);
 
   const plan = snapshot?.plan;
-  const order = plan?.order;
-  const basket = plan?.items || {};
+  const orders = plan?.orders || (plan?.order ? [plan.order] : []);
+  const draftBasket = plan?.items || {};
 
-  const planned = useMemo(() => {
-    const map = new Map((snapshot?.dishes || []).map((d) => [d.id, d]));
-    return Object.entries(basket)
-      .filter(([, qty]) => qty > 0)
-      .map(([id, qty]) => ({ dish: map.get(id), qty }))
-      .filter((x): x is { dish: NonNullable<typeof x.dish>; qty: number } => Boolean(x.dish));
-  }, [snapshot?.dishes, basket]);
+  const dishMap = useMemo(() => new Map((snapshot?.dishes || []).map((d) => [d.id, d])), [snapshot?.dishes]);
 
-  const shopping = useMemo(
+  const draftDishes = useMemo(
     () =>
-      buildShoppingList(
-        planned,
-        plan?.checked || {},
-        plan?.extras || {},
-        snapshot?.pantry || {},
-        plan?.shoppingOverrides || {}
-      ),
-    [planned, plan?.checked, plan?.extras, snapshot?.pantry, plan?.shoppingOverrides]
+      Object.entries(draftBasket)
+        .filter(([, qty]) => qty > 0)
+        .map(([id, qty]) => ({ dish: dishMap.get(id), qty }))
+        .filter((x): x is { dish: NonNullable<typeof x.dish>; qty: number } => Boolean(x.dish)),
+    [draftBasket, dishMap]
   );
 
-  const updateShopping = async (patch: Record<string, unknown>) => {
+  const handleCancelOrder = async (order: ActiveOrder) => {
     if (!activeBookId) return;
-    await apiFetch(`/api/books/${activeBookId}/plan/shopping`, {
-      method: "PATCH",
-      body: patch,
+    const isLast = orders.length <= 1;
+    const msg = isLast
+      ? "取消后将移除本份点笺，并清空买菜角标，确定吗？"
+      : "取消后仅移除这份点笺，其他点笺不受影响，确定吗？";
+    if (!window.confirm(msg)) return;
+    await apiFetch(`/api/books/${activeBookId}/plan/order/${encodeURIComponent(order.id)}`, {
+      method: "DELETE",
     });
     await refreshSnapshot();
-  };
-
-  const toggleCheck = async (key: string) => {
-    const next = { ...(plan?.checked || {}) };
-    if (next[key]) delete next[key];
-    else next[key] = true;
-    await updateShopping({ checked: next });
-  };
-
-  const markStocked = async (key: string, name: string) => {
-    if (!activeBookId) return;
-    const next = { ...(snapshot?.pantry || {}), [key]: { name, inStock: true, updatedAt: Date.now() } };
-    await apiFetch(`/api/books/${activeBookId}/pantry`, { method: "PUT", body: { items: next } });
-    await refreshSnapshot();
-    showToast(`已记入家中常备：${name}`);
-  };
-
-  const addExtra = async () => {
-    const name = extraName.trim();
-    if (!name) return;
-    const key = `ex_${Date.now()}`;
-    const next = { ...(plan?.extras || {}), [key]: { name, createdAt: Date.now() } };
-    setExtraName("");
-    await updateShopping({ extras: next });
-  };
-
-  const copyShoppingList = async () => {
-    const lines = shopping.buy
-      .filter((r) => !r.checked)
-      .map((r) => `· ${r.name}${r.amountText ? ` ${r.amountText}` : ""}`);
-    if (!lines.length) return showToast("要买的食材都齐了");
-    try {
-      await navigator.clipboard.writeText(`【鸿鸿小私厨 · 买菜清单】\n${lines.join("\n")}`);
-      showToast("已复制待买清单");
-    } catch {
-      showToast("复制失败，请手动查看清单");
-    }
+    showToast("已取消点单");
   };
 
   const handleServeMeal = async () => {
-    if (!activeBookId) return;
+    if (!activeBookId || !serveOrderId) return;
     setBusy(true);
     try {
       await apiFetch(`/api/books/${activeBookId}/plan/serve`, {
         method: "POST",
-        body: { rating, note: serveNote },
+        body: { orderId: serveOrderId, rating, note: serveNote },
       });
       await refreshSnapshot();
-      setServeOpen(false);
+      setServeOrderId(null);
       setServeNote("");
-      showToast("开饭啦！已自动归档至食记");
+      showToast("开饭啦！已归档至食记");
       navigate("/logs");
     } catch (err) {
       showToast(err instanceof Error ? err.message : "记录失败");
@@ -104,228 +62,155 @@ export function TodayPage() {
     }
   };
 
-  const handleCancelOrder = async () => {
-    if (!activeBookId || !window.confirm("撤回当前点菜笺？（已选菜品仍会保留在菜篮里）")) return;
-    await apiFetch(`/api/books/${activeBookId}/plan/order`, { method: "DELETE" });
-    await refreshSnapshot();
-    showToast("已撤回点菜笺");
-  };
-
   return (
     <div className="page-scroll">
       <div className="top-nav">
-        <span className="top-nav-title">今日点笺</span>
-        {planned.length > 0 ? (
-          <button style={{ fontSize: 13, color: "var(--cinnabar)" }} onClick={() => navigate("/cook")}>
-            进灶做菜 ›
+        <span className="top-nav-title">
+          {orders.length ? `进行中的点笺（${orders.length} 份）` : "今日点笺"}
+        </span>
+        {orders.length > 0 ? (
+          <button style={{ fontSize: 13, color: "var(--ink-2)" }} onClick={() => navigate("/shopping")}>
+            去买菜 ›
           </button>
         ) : (
           <span />
         )}
       </div>
 
-      {planned.length === 0 ? (
+      {orders.length === 0 && draftDishes.length === 0 ? (
         <div className="empty-box">
           <div className="empty-title">今日尚未开单</div>
-          <div className="empty-desc">去「膳谱」挑几道想吃的菜，自动为你汇总买菜清单。</div>
+          <div className="empty-desc">去「膳谱」挑几道想吃的菜，确认下单后即可生成点菜笺。</div>
           <button className="btn-primary" style={{ marginTop: 22 }} onClick={() => navigate("/")}>
             去膳谱点菜
           </button>
         </div>
       ) : (
         <>
-          {/* 当前菜单 / 点菜笺卡片 */}
-          <div className="card">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-              <div>
-                <div className="serif" style={{ fontSize: 16, fontWeight: 600 }}>
-                  {order ? `第 ${order.no} 顿 · ${order.meal}` : "已挑好的菜"}
-                </div>
-                {order ? (
-                  <div style={{ fontSize: 12, color: "var(--ink-2)", marginTop: 2 }}>
-                    {formatDotDate(order.date)}
-                    {order.orderedBy ? ` · 点菜：${order.orderedBy}` : ""}
-                    {order.cook ? ` · 掌勺：${order.cook}` : ""}
-                  </div>
-                ) : null}
-              </div>
-              {order ? <span className="stamp">已落单</span> : <span className="tag">待下单</span>}
-            </div>
-
-            {planned.map(({ dish }) => (
-              <div
-                key={dish.id}
-                onClick={() => navigate(`/dish/${dish.id}`)}
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  padding: "9px 0",
-                  borderBottom: "1px dashed var(--divider)",
-                  cursor: "pointer",
-                }}
-              >
-                <span className="serif" style={{ fontSize: 15 }}>
-                  {dish.name}
-                </span>
-                <span style={{ fontSize: 12, color: "var(--ink-2)" }}>
-                  {dish.duration ? `${dish.duration} 分钟` : "查看做法 ›"}
-                </span>
-              </div>
-            ))}
-
-            {order && (order.flavors.length > 0 || order.note) ? (
-              <div style={{ marginTop: 10, fontSize: 12, color: "var(--ink-2)" }}>
-                备注：{[...order.flavors, order.note].filter(Boolean).join(" / ")}
-              </div>
-            ) : null}
-
-            <div style={{ display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap" }}>
-              {order ? (
-                <>
-                  <button className="btn-ink" style={{ flex: 1, height: 38 }} onClick={() => navigate("/order-note")}>
-                    查看点菜笺
-                  </button>
-                  <button className="btn-primary" style={{ flex: 1, height: 38 }} onClick={() => setServeOpen(true)}>
-                    开饭记一顿
-                  </button>
-                </>
-              ) : (
-                <button className="btn-primary" style={{ flex: 1, height: 38 }} onClick={() => navigate("/checkout")}>
-                  确认下单 · 生成点菜笺
-                </button>
-              )}
-            </div>
-
-            {order ? (
-              <div style={{ marginTop: 10, textAlign: "right" }}>
-                <button style={{ fontSize: 12, color: "var(--ink-3)" }} onClick={handleCancelOrder}>
-                  撤回点菜笺
-                </button>
-              </div>
-            ) : null}
-          </div>
-
-          {/* 智能买菜清单 */}
-          <div className="card">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-              <h2 className="card-title" style={{ margin: 0 }}>
-                买菜清单（{shopping.buy.filter((r) => !r.checked).length} 项待买）
-              </h2>
-              <button className="btn-ghost" onClick={copyShoppingList}>
-                复制清单
-              </button>
-            </div>
-
-            {shopping.buy.length === 0 ? (
-              <div style={{ fontSize: 13, color: "var(--ink-2)", padding: "8px 0" }}>
-                食材已全部备齐。
-              </div>
-            ) : (
-              shopping.buy.map((row) => (
-                <div
-                  key={row.key}
-                  onClick={() => void toggleCheck(row.key)}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    padding: "10px 0",
-                    borderBottom: "1px solid var(--divider)",
-                    cursor: "pointer",
-                    opacity: row.checked ? 0.45 : 1,
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                    <span
-                      style={{
-                        width: 18,
-                        height: 18,
-                        borderRadius: "50%",
-                        border: `1.5px solid ${row.checked ? "var(--sage)" : "var(--ink-3)"}`,
-                        background: row.checked ? "var(--sage)" : "transparent",
-                        display: "inline-flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        color: "#fff",
-                        fontSize: 11,
-                      }}
-                    >
-                      {row.checked ? "✓" : ""}
-                    </span>
-                    <div>
-                      <div style={{ textDecoration: row.checked ? "line-through" : "none", fontSize: 14 }}>
-                        {row.name}
-                      </div>
-                      <div style={{ fontSize: 11, color: "var(--ink-3)" }}>{row.dishesText}</div>
+          {/* 多份独立点笺列表 */}
+          {orders.map((order, idx) => {
+            const list = Object.entries(order.items || {})
+              .filter(([, qty]) => qty > 0)
+              .map(([id, qty]) => ({ dish: dishMap.get(id), id, qty }));
+            return (
+              <div key={order.id} className="card">
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+                  <div>
+                    <div className="serif" style={{ fontSize: 16, fontWeight: 600 }}>
+                      {orders.length > 1 ? `第 ${idx + 1} 份 · ` : ""}第 {order.no} 顿 · {order.meal}
+                    </div>
+                    <div style={{ fontSize: 12, color: "var(--ink-2)", marginTop: 2 }}>
+                      {formatDotDate(order.date)}
+                      {order.orderedBy ? ` · 点菜：${order.orderedBy}` : ""}
+                      {order.cook ? ` · 掌勺：${order.cook}` : ""}
                     </div>
                   </div>
-                  <span style={{ fontSize: 13, color: "var(--ink-2)" }}>{row.amountText}</span>
+                  <span className="stamp">已下单</span>
                 </div>
-              ))
-            )}
 
-            {/* 临时加买一项 */}
-            <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-              <input
-                className="input"
-                placeholder="顺手再买点什么（如：水果、牛奶）"
-                value={extraName}
-                onChange={(e) => setExtraName(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && void addExtra()}
-                style={{ padding: "8px 10px", fontSize: 13 }}
-              />
-              <button className="btn-ghost" onClick={() => void addExtra()}>
-                添加
-              </button>
-            </div>
-          </div>
-
-          {shopping.unknown.length > 0 ? (
-            <div className="card">
-              <h2 className="card-title">常备调料核对</h2>
-              {shopping.unknown.map((row) => (
-                <div
-                  key={row.key}
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    padding: "8px 0",
-                    borderBottom: "1px solid var(--divider)",
-                  }}
-                >
-                  <div>
-                    <span style={{ fontSize: 14 }}>{row.name}</span>
-                    {row.amountText ? (
-                      <span style={{ fontSize: 12, color: "var(--ink-2)", marginLeft: 8 }}>{row.amountText}</span>
-                    ) : null}
+                {list.map(({ dish, id, qty }) => (
+                  <div
+                    key={id}
+                    onClick={() => dish && navigate(`/dish/${dish.id}`)}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      padding: "9px 0",
+                      borderBottom: "1px dashed var(--divider)",
+                      cursor: dish ? "pointer" : "default",
+                    }}
+                  >
+                    <span className="serif" style={{ fontSize: 15 }}>
+                      {dish?.name || "私房菜"}
+                    </span>
+                    <span style={{ fontSize: 12, color: "var(--ink-2)" }}>× {qty}</span>
                   </div>
-                  <button className="btn-ghost" onClick={() => void markStocked(row.key, row.name)}>
-                    家里有
+                ))}
+
+                {order.flavors.length > 0 || order.note ? (
+                  <div style={{ marginTop: 10, fontSize: 12, color: "var(--ink-2)" }}>
+                    备注：{[...order.flavors, order.note].filter(Boolean).join(" / ")}
+                  </div>
+                ) : null}
+
+                <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
+                  <button
+                    className="btn-ghost"
+                    style={{ flex: 1 }}
+                    onClick={() => navigate(`/order-note?orderId=${encodeURIComponent(order.id)}`)}
+                  >
+                    看点菜笺
+                  </button>
+                  <button className="btn-ghost" style={{ flex: 1 }} onClick={() => navigate("/shopping")}>
+                    买菜
+                  </button>
+                  <button
+                    className="btn-ghost"
+                    style={{ flex: 1 }}
+                    onClick={() => navigate(`/cook?orderId=${encodeURIComponent(order.id)}`)}
+                  >
+                    开始做菜
                   </button>
                 </div>
-              ))}
-            </div>
-          ) : null}
 
-          {shopping.stocked.length > 0 ? (
-            <div className="card">
-              <h2 className="card-title">家里已有（{shopping.stocked.length} 样）</h2>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                {shopping.stocked.map((r) => (
-                  <span key={r.key} className="tag">
-                    {r.name}
-                  </span>
-                ))}
+                <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
+                  <button
+                    className="btn-ghost warn"
+                    style={{ flex: 1, height: 38 }}
+                    onClick={() => void handleCancelOrder(order)}
+                  >
+                    取消点单
+                  </button>
+                  <button
+                    className="btn-primary"
+                    style={{ flex: 1.4, height: 38 }}
+                    onClick={() => setServeOrderId(order.id)}
+                  >
+                    做好了，开饭
+                  </button>
+                </div>
               </div>
+            );
+          })}
+
+          {/* 菜单页尚未下单的新一份草稿 */}
+          {draftDishes.length > 0 ? (
+            <div className="card">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                <span className="serif" style={{ fontSize: 15, fontWeight: 600 }}>
+                  {orders.length ? `待下单新点笺（${draftDishes.length} 道）` : `已选菜品（${draftDishes.length} 道）`}
+                </span>
+                <button style={{ fontSize: 12, color: "var(--ink-2)" }} onClick={() => navigate("/")}>
+                  回菜单改
+                </button>
+              </div>
+              {draftDishes.map(({ dish }) => (
+                <div
+                  key={dish.id}
+                  style={{
+                    padding: "8px 0",
+                    borderBottom: "1px dashed var(--divider)",
+                    fontSize: 14,
+                  }}
+                >
+                  <span className="serif">{dish.name}</span>
+                </div>
+              ))}
+              <button
+                className="btn-ink"
+                style={{ width: "100%", height: 40, marginTop: 14 }}
+                onClick={() => navigate("/checkout")}
+              >
+                确认下单{orders.length ? "（生成下一份点笺）" : ""}
+              </button>
             </div>
           ) : null}
         </>
       )}
 
       {/* 开饭记一顿弹窗 */}
-      {serveOpen ? (
-        <div className="sheet-mask" onClick={() => setServeOpen(false)}>
+      {serveOrderId ? (
+        <div className="sheet-mask" onClick={() => setServeOrderId(null)}>
           <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
             <div className="serif" style={{ fontSize: 17, fontWeight: 600, marginBottom: 14 }}>
               开饭记一顿

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useApp } from "../context/AppContext";
 import { formatSeconds } from "../utils/format";
 
@@ -12,17 +12,24 @@ interface RunningTimer {
 
 export function CookPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { snapshot, showToast } = useApp();
   const [dishIdx, setDishIdx] = useState(0);
   const [stepIdx, setStepIdx] = useState(0);
   const [timers, setTimers] = useState<RunningTimer[]>([]);
 
+  const orderId = searchParams.get("orderId") || "";
+
   const plannedDishes = useMemo(() => {
+    const plan = snapshot?.plan;
+    const orders = plan?.orders || (plan?.order ? [plan.order] : []);
+    const targetOrder = (orderId && orders.find((o) => o.id === orderId)) || orders[orders.length - 1] || null;
+    const sourceItems = targetOrder ? targetOrder.items : plan?.items || {};
     const map = new Map((snapshot?.dishes || []).map((d) => [d.id, d]));
-    return Object.keys(snapshot?.plan.items || {})
+    return Object.keys(sourceItems)
       .map((id) => map.get(id))
       .filter((d): d is NonNullable<typeof d> => Boolean(d));
-  }, [snapshot]);
+  }, [snapshot, orderId]);
 
   useEffect(() => {
     const interval = window.setInterval(() => {

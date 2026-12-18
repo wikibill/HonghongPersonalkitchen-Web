@@ -11,14 +11,13 @@ export function CheckoutPage() {
   const navigate = useNavigate();
   const { snapshot, user, activeBookId, setBasketItems, refreshSnapshot, showToast } = useApp();
   const basket = snapshot?.plan.items || {};
-  const existingOrder = snapshot?.plan.order;
 
-  const [date, setDate] = useState(existingOrder?.date || todayIso());
-  const [meal, setMeal] = useState(existingOrder?.meal || "晚膳");
-  const [flavors, setFlavors] = useState<string[]>(existingOrder?.flavors || []);
-  const [note, setNote] = useState(existingOrder?.note || "");
-  const [orderedBy, setOrderedBy] = useState(existingOrder?.orderedBy || user?.nickname || "");
-  const [cook, setCook] = useState(existingOrder?.cook || "大厨");
+  const [date, setDate] = useState(todayIso());
+  const [meal, setMeal] = useState("晚膳");
+  const [flavors, setFlavors] = useState<string[]>([]);
+  const [note, setNote] = useState("");
+  const [orderedBy, setOrderedBy] = useState(user?.nickname || "");
+  const [cook, setCook] = useState("大厨");
   const [submitting, setSubmitting] = useState(false);
 
   const pickedDishes = useMemo(() => {
@@ -43,12 +42,13 @@ export function CheckoutPage() {
     if (!pickedDishes.length) return showToast("尚未点菜");
     setSubmitting(true);
     try {
-      await apiFetch(`/api/books/${activeBookId}/plan/order`, {
+      const res = await apiFetch<{ order: { id: string } }>(`/api/books/${activeBookId}/plan/order`, {
         method: "POST",
         body: { date, meal, flavors, note, orderedBy, cook, items: basket },
       });
       await refreshSnapshot();
-      navigate("/order-note", { replace: true });
+      const oid = res.order?.id ? `?orderId=${encodeURIComponent(res.order.id)}` : "";
+      navigate(`/order-note${oid}`, { replace: true });
     } catch (err) {
       showToast(err instanceof Error ? err.message : "下单失败");
     } finally {
